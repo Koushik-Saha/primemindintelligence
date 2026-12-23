@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import DemoClient from "./DemoClient";
 
 export const metadata: Metadata = {
-  title: "Taqueria Mena — Concept Demo by Prime Mind Intelligence",
+  title: "Taqueria Mena — 409 State St, Santa Barbara",
   description:
-    "Free concept demo website and AI assistant for Taqueria Mena, 409 State St, Santa Barbara. Built by Prime Mind Intelligence. Not the official website yet.",
+    "Quesabirria, street tacos, burritos and catering at Taqueria Mena, 409 State St, Santa Barbara. Open daily 10 AM – 8 PM. Call (805) 962-9300 to order.",
   robots: { index: false, follow: false, googleBot: { index: false, follow: false } },
 };
 

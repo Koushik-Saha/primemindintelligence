@@ -1,8 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
-import { Navbar }  from "@/components/navbar/Navbar";
-import { Footer }  from "@/components/footer/Footer";
+import { SiteHeader, SiteFooter } from "@/components/SiteChrome";
 
 const inter = Inter({
   subsets:  ["latin"],
@@ -135,11 +134,11 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-full flex flex-col bg-[#0A0F2C] text-white">
-        <Navbar />
+        <SiteHeader />
         <main id="main-content" className="flex-1">
           {children}
         </main>
-        <Footer />
+        <SiteFooter />
       </body>
     </html>
   );

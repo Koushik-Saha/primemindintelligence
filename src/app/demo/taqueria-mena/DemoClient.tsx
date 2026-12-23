@@ -1,9 +1,12 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 const PHONE = "(805) 962-9300";
 const TEL = "tel:+18059629300";
+const TAX_RATE = 0.0875; // Santa Barbara estimated sales tax
+const CART_KEY = "taqueria-mena-cart-v1";
+const ORDER_KEY = "taqueria-mena-last-order-v1";
 
 type Item = { id: string; name: string; desc: string; price: number; tag?: string; keywords: string[] };
 
@@ -19,6 +22,20 @@ const MENU: Item[] = [
 ];
 
 type Msg = { from: "bot" | "user"; text: string };
+type View = "menu" | "cart" | "checkout" | "confirmation";
+type Order = {
+  number: string;
+  name: string;
+  phone: string;
+  pickup: string;
+  notes: string;
+  payment: string;
+  lines: { name: string; qty: number; price: number }[];
+  subtotal: number;
+  tax: number;
+  total: number;
+  placedAt: string;
+};
 
 const money = (n: number) => `$${n.toFixed(2)}`;
 
@@ -31,15 +48,87 @@ export default function DemoClient() {
     { from: "bot", text: "¡Hola! I'm Mena, your AI assistant 🌮 Ask me about the menu, hours, catering — or say “add quesabirria” to start an order." },
   ]);
   const chatRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<View>("menu");
+  const [order, setOrder] = useState<Order | null>(null);
+  const [form, setForm] = useState({ name: "", phone: "", pickup: "ASAP (15–20 min)", scheduled: "", notes: "", payment: "Pay at pickup" });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [hydrated, setHydrated] = useState(false);
 
-  const total = useMemo(
+  // Restore cart + last order after refresh
+  useEffect(() => {
+    try {
+      const savedCart = localStorage.getItem(CART_KEY);
+      if (savedCart) {
+        const parsed = JSON.parse(savedCart) as Record<string, number>;
+        const clean: Record<string, number> = {};
+        MENU.forEach((i) => { if (parsed[i.id] > 0) clean[i.id] = Math.min(99, Math.floor(parsed[i.id])); });
+        setCart(clean);
+      }
+      const savedOrder = localStorage.getItem(ORDER_KEY);
+      if (savedOrder) setOrder(JSON.parse(savedOrder) as Order);
+    } catch { /* ignore */ }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (hydrated) { try { localStorage.setItem(CART_KEY, JSON.stringify(cart)); } catch { /* ignore */ } }
+  }, [cart, hydrated]);
+
+  const subtotal = useMemo(
     () => MENU.reduce((s, i) => s + (cart[i.id] || 0) * i.price, 0),
     [cart]
   );
+  const tax = subtotal * TAX_RATE;
+  const total = subtotal + tax;
+  const count = MENU.reduce((s, i) => s + (cart[i.id] || 0), 0);
   const cartLines = MENU.filter((i) => cart[i.id]);
 
   function add(id: string, n = 1) {
-    setCart((c) => ({ ...c, [id]: (c[id] || 0) + n }));
+    setCart((c) => ({ ...c, [id]: Math.max(0, (c[id] || 0) + n) }));
+  }
+  function setQty(id: string, qty: number) {
+    setCart((c) => {
+      const next = { ...c };
+      if (qty <= 0) delete next[id]; else next[id] = Math.min(99, qty);
+      return next;
+    });
+  }
+
+  function placeOrder() {
+    const e: Record<string, string> = {};
+    if (!form.name.trim()) e.name = "Please enter your name.";
+    if (form.phone.replace(/\D/g, "").length < 7) e.phone = "Please enter a valid phone number.";
+    if (form.pickup === "Scheduled" && !form.scheduled) e.scheduled = "Pick a pickup time.";
+    if (cartLines.length === 0) e.cart = "Your cart is empty.";
+    setErrors(e);
+    if (Object.keys(e).length) return;
+    const placed: Order = {
+      number: "TM-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
+      name: form.name.trim(),
+      phone: form.phone.trim(),
+      pickup: form.pickup === "Scheduled" ? `Scheduled: ${form.scheduled}` : form.pickup,
+      notes: form.notes.trim(),
+      payment: form.payment,
+      lines: cartLines.map((i) => ({ name: i.name, qty: cart[i.id], price: i.price })),
+      subtotal, tax, total,
+      placedAt: new Date().toLocaleString(),
+    };
+    setOrder(placed);
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(placed)); } catch { /* ignore */ }
+    setCart({});
+    setView("confirmation");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function smsHref(o: Order) {
+    const body = [
+      `Hi Taqueria Mena! Pickup order ${o.number} for ${o.name} (${o.phone})`,
+      ...o.lines.map((l) => `${l.qty} x ${l.name} - ${money(l.qty * l.price)}`),
+      `Pickup: ${o.pickup}`,
+      o.notes ? `Notes: ${o.notes}` : "",
+      `Total (est. incl. tax): ${money(o.total)} - ${o.payment}`,
+    ].filter(Boolean).join("\n");
+    return `sms:+18059629300?&body=${encodeURIComponent(body)}`;
   }
 
   function reply(qRaw: string): string {
@@ -47,6 +136,14 @@ export default function DemoClient() {
     const es = lang === "es" || /hola|gracias|cuánto|cuanto|horario|dónde|donde|quiero|tienen/.test(q);
     const t = (en: string, sp: string) => (es ? sp : en);
 
+    // checkout intent
+    if (/(checkout|check out|pay|cart|pagar|carrito)/.test(q)) {
+      setTimeout(() => setView("cart"), 400);
+      return t(
+        "Opening your cart 🛒 Tap Checkout, add your name and phone, and place your pickup order.",
+        "Abriendo tu carrito 🛒 Toca Checkout, agrega tu nombre y teléfono, y confirma tu orden."
+      );
+    }
     // order intent
     if (/(add|order|want|quiero|agrega|dame|pon)/.test(q)) {
       const found = MENU.filter((i) => i.keywords.some((k) => q.includes(k)));
@@ -54,8 +151,8 @@ export default function DemoClient() {
         found.forEach((i) => add(i.id));
         const names = found.map((i) => i.name).join(", ");
         return t(
-          `Added ${names} to your order ✅ Check the order box below — then call ${PHONE} to place it for pickup. Anything else?`,
-          `Agregué ${names} a tu orden ✅ Revisa la caja de orden abajo y llama al ${PHONE} para recoger. ¿Algo más?`
+          `Added ${names} to your cart ✅ Tap the cart button at the bottom to checkout for pickup. Anything else?`,
+          `Agregué ${names} a tu carrito ✅ Toca el botón del carrito abajo para pagar y recoger. ¿Algo más?`
         );
       }
     }
@@ -164,26 +261,33 @@ export default function DemoClient() {
 
         {/* Order box */}
         <div className="mt-8 bg-[#2B1608] text-[#FFE9C9] rounded-3xl p-6">
-          <h3 className="font-black text-xl mb-3">Your order</h3>
+          <h3 className="font-black text-xl mb-3">🛒 Your cart</h3>
           {cartLines.length === 0 ? (
-            <p className="text-[#FFE9C9]/70 text-sm">Tap “Add to order” — or ask Mena below. Then call us and we’ll have it hot and ready for pickup.</p>
+            <p className="text-[#FFE9C9]/70 text-sm">Your cart is empty. Tap “Add to order” — or ask Mena below — then checkout for pickup.</p>
           ) : (
             <>
-              <ul className="space-y-1.5 text-sm">
+              <ul className="space-y-2 text-sm">
                 {cartLines.map((i) => (
-                  <li key={i.id} className="flex justify-between">
-                    <span>{cart[i.id]} × {i.name}</span>
-                    <span>{money(cart[i.id] * i.price)}</span>
+                  <li key={i.id} className="flex items-center justify-between gap-3">
+                    <span className="flex-1">{i.name}</span>
+                    <span className="flex items-center gap-2">
+                      <button aria-label={`Remove one ${i.name}`} onClick={() => setQty(i.id, cart[i.id] - 1)} className="w-8 h-8 rounded-full bg-white/10 font-black">−</button>
+                      <b className="w-5 text-center">{cart[i.id]}</b>
+                      <button aria-label={`Add one ${i.name}`} onClick={() => setQty(i.id, cart[i.id] + 1)} className="w-8 h-8 rounded-full bg-white/10 font-black">+</button>
+                    </span>
+                    <span className="w-16 text-right">{money(cart[i.id] * i.price)}</span>
                   </li>
                 ))}
               </ul>
-              <div className="border-t border-white/15 mt-4 pt-3 flex justify-between font-black text-lg">
-                <span>Total</span><span>{money(total)}</span>
+              <div className="border-t border-white/15 mt-4 pt-3 space-y-1 text-sm">
+                <div className="flex justify-between"><span>Subtotal</span><span>{money(subtotal)}</span></div>
+                <div className="flex justify-between text-[#FFE9C9]/70"><span>Tax (est. 8.75%)</span><span>{money(tax)}</span></div>
+                <div className="flex justify-between font-black text-lg"><span>Total</span><span>{money(total)}</span></div>
               </div>
-              <a href={TEL} className="mt-4 inline-block px-7 py-3 rounded-full bg-[#E07B2A] text-white font-black">
-                📞 Call {PHONE} to place pickup
-              </a>
-              <button onClick={() => setCart({})} className="ml-3 text-sm underline text-[#FFE9C9]/70">Clear</button>
+              <button onClick={() => setView("checkout")} className="mt-4 w-full sm:w-auto px-8 py-3.5 rounded-full bg-[#E07B2A] text-white font-black text-base active:scale-95 transition">
+                Checkout → {money(total)}
+              </button>
+              <button onClick={() => setCart({})} className="ml-3 text-sm underline text-[#FFE9C9]/70">Clear cart</button>
             </>
           )}
         </div>
@@ -302,6 +406,170 @@ export default function DemoClient() {
           )}
         </div>
       </section>
+      {/* Sticky cart button */}
+      {count > 0 && view === "menu" && (
+        <button
+          onClick={() => setView("cart")}
+          className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 z-40 px-6 py-4 rounded-full bg-[#2E7D32] text-white font-black shadow-2xl flex items-center justify-between active:scale-[0.98] transition"
+        >
+          <span>🛒 View cart · {count} item{count === 1 ? "" : "s"}</span>
+          <span>{money(total)}</span>
+        </button>
+      )}
+      {count === 0 && order && view === "menu" && (
+        <button onClick={() => setView("confirmation")} className="fixed bottom-4 right-4 z-40 px-5 py-3 rounded-full bg-[#2B1608] text-[#FFE9C9] font-bold shadow-2xl text-sm">
+          ✅ Last order {order.number}
+        </button>
+      )}
+
+      {/* Cart / Checkout / Confirmation sheet */}
+      {view !== "menu" && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true">
+          <div className="bg-[#FFF7EA] w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-6 pb-8">
+            {view === "cart" && (
+              <>
+                <div className="flex items-center justify-between mb-5">
+                  <h2 className="text-2xl font-black">🛒 Your cart</h2>
+                  <button onClick={() => setView("menu")} className="px-4 py-2 rounded-full bg-white border border-[#E8D2AE] font-bold text-sm">← Back</button>
+                </div>
+                {cartLines.length === 0 ? (
+                  <div className="text-center py-10">
+                    <p className="text-5xl mb-3">🌮</p>
+                    <p className="font-bold mb-5">Your cart is empty.</p>
+                    <button onClick={() => setView("menu")} className="px-7 py-3 rounded-full bg-[#B33A1F] text-white font-black">See menu</button>
+                  </div>
+                ) : (
+                  <>
+                    <ul className="space-y-3">
+                      {cartLines.map((i) => (
+                        <li key={i.id} className="bg-white rounded-2xl border border-[#F0DFC4] p-4">
+                          <div className="flex justify-between gap-3">
+                            <b>{i.name}</b><span className="font-black text-[#B33A1F]">{money(cart[i.id] * i.price)}</span>
+                          </div>
+                          <p className="text-sm text-[#7A5A43]">{money(i.price)} each</p>
+                          <div className="flex items-center gap-3 mt-3">
+                            <button aria-label={`Remove one ${i.name}`} onClick={() => setQty(i.id, cart[i.id] - 1)} className="w-9 h-9 rounded-full bg-[#FFF1D6] font-black text-lg">−</button>
+                            <b className="w-6 text-center">{cart[i.id]}</b>
+                            <button aria-label={`Add one ${i.name}`} onClick={() => setQty(i.id, cart[i.id] + 1)} className="w-9 h-9 rounded-full bg-[#FFF1D6] font-black text-lg">+</button>
+                            <button onClick={() => setQty(i.id, 0)} className="ml-auto text-sm underline text-[#B33A1F] font-semibold">Remove</button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="mt-5 space-y-1 text-[15px]">
+                      <div className="flex justify-between"><span>Subtotal</span><span>{money(subtotal)}</span></div>
+                      <div className="flex justify-between text-[#7A5A43]"><span>Tax (est. 8.75%)</span><span>{money(tax)}</span></div>
+                      <div className="flex justify-between font-black text-xl border-t border-[#E8D2AE] pt-2"><span>Total</span><span>{money(total)}</span></div>
+                    </div>
+                    <button onClick={() => setView("checkout")} className="mt-6 w-full py-4 rounded-full bg-[#2E7D32] text-white font-black text-lg active:scale-[0.98] transition">
+                      Checkout → {money(total)}
+                    </button>
+                    <button onClick={() => setCart({})} className="mt-3 w-full text-sm underline text-[#7A5A43]">Clear cart</button>
+                  </>
+                )}
+              </>
+            )}
+
+            {view === "checkout" && (
+              <>
+                <div className="flex items-center justify-between mb-5">
+                  <h2 className="text-2xl font-black">Checkout</h2>
+                  <button onClick={() => setView("cart")} className="px-4 py-2 rounded-full bg-white border border-[#E8D2AE] font-bold text-sm">← Cart</button>
+                </div>
+                {cartLines.length === 0 ? (
+                  <div className="text-center py-10">
+                    <p className="font-bold mb-5">Your cart is empty — add something tasty first 🌮</p>
+                    <button onClick={() => setView("menu")} className="px-7 py-3 rounded-full bg-[#B33A1F] text-white font-black">See menu</button>
+                  </div>
+                ) : (
+                  <form onSubmit={(e) => { e.preventDefault(); placeOrder(); }} className="space-y-4">
+                    <div className="bg-white rounded-2xl border border-[#F0DFC4] p-4 text-sm space-y-1">
+                      {cartLines.map((i) => (
+                        <div key={i.id} className="flex justify-between"><span>{cart[i.id]} × {i.name}</span><span>{money(cart[i.id] * i.price)}</span></div>
+                      ))}
+                      <div className="flex justify-between text-[#7A5A43]"><span>Tax (est.)</span><span>{money(tax)}</span></div>
+                      <div className="flex justify-between font-black text-base border-t border-[#F0DFC4] pt-2"><span>Total at pickup</span><span>{money(total)}</span></div>
+                    </div>
+                    <label className="block">
+                      <span className="font-bold text-sm">Your name *</span>
+                      <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Maria" className="mt-1 w-full px-4 py-3.5 rounded-2xl border border-[#E8D2AE] bg-white outline-none focus:border-[#B33A1F]" />
+                      {errors.name && <span className="text-sm text-red-700 font-semibold">{errors.name}</span>}
+                    </label>
+                    <label className="block">
+                      <span className="font-bold text-sm">Phone *</span>
+                      <input type="tel" inputMode="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="(805) 555-0123" className="mt-1 w-full px-4 py-3.5 rounded-2xl border border-[#E8D2AE] bg-white outline-none focus:border-[#B33A1F]" />
+                      {errors.phone && <span className="text-sm text-red-700 font-semibold">{errors.phone}</span>}
+                    </label>
+                    <fieldset>
+                      <legend className="font-bold text-sm mb-2">Pickup time</legend>
+                      <div className="flex gap-2">
+                        {["ASAP (15–20 min)", "Scheduled"].map((p) => (
+                          <button type="button" key={p} onClick={() => setForm({ ...form, pickup: p })} className={`flex-1 py-3 rounded-full font-bold text-sm border ${form.pickup === p ? "bg-[#B33A1F] text-white border-[#B33A1F]" : "bg-white border-[#E8D2AE]"}`}>{p}</button>
+                        ))}
+                      </div>
+                      {form.pickup === "Scheduled" && (
+                        <>
+                          <input type="time" value={form.scheduled} onChange={(e) => setForm({ ...form, scheduled: e.target.value })} className="mt-3 w-full px-4 py-3.5 rounded-2xl border border-[#E8D2AE] bg-white outline-none" />
+                          {errors.scheduled && <span className="text-sm text-red-700 font-semibold">{errors.scheduled}</span>}
+                        </>
+                      )}
+                    </fieldset>
+                    <label className="block">
+                      <span className="font-bold text-sm">Notes (optional)</span>
+                      <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Extra salsa, no onion…" rows={2} className="mt-1 w-full px-4 py-3.5 rounded-2xl border border-[#E8D2AE] bg-white outline-none focus:border-[#B33A1F]" />
+                    </label>
+                    <fieldset>
+                      <legend className="font-bold text-sm mb-2">Payment</legend>
+                      <div className="flex gap-2">
+                        {["Pay at pickup", "Card at pickup"].map((p) => (
+                          <button type="button" key={p} onClick={() => setForm({ ...form, payment: p })} className={`flex-1 py-3 rounded-full font-bold text-sm border ${form.payment === p ? "bg-[#2E7D32] text-white border-[#2E7D32]" : "bg-white border-[#E8D2AE]"}`}>{p}</button>
+                        ))}
+                      </div>
+                      <p className="text-xs text-[#7A5A43] mt-2">No card needed online — pay when you pick up at 409 State St.</p>
+                    </fieldset>
+                    {errors.cart && <p className="text-sm text-red-700 font-semibold">{errors.cart}</p>}
+                    <button type="submit" className="w-full py-4 rounded-full bg-[#B33A1F] text-white font-black text-lg active:scale-[0.98] transition">
+                      Place pickup order · {money(total)}
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+
+            {view === "confirmation" && order && (
+              <div className="text-center">
+                <p className="text-6xl mb-3">✅</p>
+                <h2 className="text-3xl font-black mb-1">Order placed!</h2>
+                <p className="font-black text-[#B33A1F] text-xl mb-5">Order {order.number}</p>
+                <div className="bg-white rounded-2xl border border-[#F0DFC4] p-5 text-left text-[15px] space-y-1.5">
+                  {order.lines.map((l) => (
+                    <div key={l.name} className="flex justify-between"><span>{l.qty} × {l.name}</span><span>{money(l.qty * l.price)}</span></div>
+                  ))}
+                  <div className="flex justify-between text-[#7A5A43]"><span>Tax (est.)</span><span>{money(order.tax)}</span></div>
+                  <div className="flex justify-between font-black text-lg border-t border-[#F0DFC4] pt-2"><span>Total</span><span>{money(order.total)}</span></div>
+                  <div className="border-t border-[#F0DFC4] pt-3 space-y-1 text-sm">
+                    <p><b>Pickup:</b> {order.pickup} · 409 State St, Santa Barbara</p>
+                    <p><b>Name:</b> {order.name} · {order.phone}</p>
+                    <p><b>Payment:</b> {order.payment}</p>
+                    {order.notes && <p><b>Notes:</b> {order.notes}</p>}
+                  </div>
+                </div>
+                <p className="text-sm text-[#7A5A43] mt-4">Send it to the restaurant so they start cooking:</p>
+                <a href={smsHref(order)} className="mt-3 block w-full py-4 rounded-full bg-[#2E7D32] text-white font-black text-lg">📲 Text order to {PHONE}</a>
+                <a href={TEL} className="mt-3 block w-full py-4 rounded-full bg-[#B33A1F] text-white font-black text-lg">📞 Call restaurant to confirm</a>
+                <button onClick={() => setView("menu")} className="mt-4 px-7 py-3 rounded-full bg-white border border-[#E8D2AE] font-bold">Back to menu</button>
+              </div>
+            )}
+            {view === "confirmation" && !order && (
+              <div className="text-center py-10">
+                <p className="font-bold mb-5">No order yet.</p>
+                <button onClick={() => setView("menu")} className="px-7 py-3 rounded-full bg-[#B33A1F] text-white font-black">See menu</button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       <footer className="bg-[#2B1608] text-[#FFE9C9]/70 border-t border-white/10">
         <div className="max-w-5xl mx-auto px-5 py-6 flex flex-wrap items-center justify-between gap-2 text-sm">
           <p>Taqueria Mena · 409 State St, Santa Barbara, CA 93101 · {PHONE}</p>

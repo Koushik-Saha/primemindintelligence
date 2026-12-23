@@ -40,6 +40,7 @@ const FOOTER_GROUPS: FooterGroup[] = [
       { label: "AI Readiness Quiz",  href: "/ai-readiness"              },
       { label: "ROI Calculator",     href: "/roi-calculator"            },
       { label: "Partner Programme",  href: "/partners"                  },
+      { label: "For Local Businesses", href: "/local-business"          },
     ],
   },
   {

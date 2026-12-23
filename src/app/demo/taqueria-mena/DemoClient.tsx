@@ -54,15 +54,15 @@ export default function DemoClient() {
         found.forEach((i) => add(i.id));
         const names = found.map((i) => i.name).join(", ");
         return t(
-          `Added ${names} to your sample order ✅ Check the order box below — then call ${PHONE} to place it for pickup. Anything else?`,
-          `Agregué ${names} a tu orden de ejemplo ✅ Revisa la caja de orden abajo y llama al ${PHONE} para recoger. ¿Algo más?`
+          `Added ${names} to your order ✅ Check the order box below — then call ${PHONE} to place it for pickup. Anything else?`,
+          `Agregué ${names} a tu orden ✅ Revisa la caja de orden abajo y llama al ${PHONE} para recoger. ¿Algo más?`
         );
       }
     }
     if (/(hour|open|close|horario|abierto|cierra|cuándo|cuando)/.test(q))
       return t(
-        "We're listed open every day, 10:00 AM – 8:00 PM at 409 State St. (Owner to confirm holiday hours.)",
-        "Abrimos todos los días, 10:00 AM – 8:00 PM en 409 State St. (Horario de días festivos por confirmar.)"
+        "We're open every day, 10:00 AM – 8:00 PM at 409 State St. Come hungry! 🌮",
+        "Abrimos todos los días, 10:00 AM – 8:00 PM en 409 State St. ¡Te esperamos! 🌮"
       );
     if (/(where|location|address|parking|directions|dónde|donde|dirección|estacionamiento)/.test(q))
       return t(
@@ -71,8 +71,8 @@ export default function DemoClient() {
       );
     if (/(quesabirria|birria)/.test(q))
       return t(
-        "Quesabirria is our star ⭐ Three handmade maíz tortillas with juicy birria and melted cheese, plus consomé to dip. Sample price $12.99. Say “add quesabirria” and I'll start your order.",
-        "La quesabirria es nuestra estrella ⭐ Tres tortillas de maíz hechas a mano con birria jugosa y queso, con consomé para mojar. Precio de ejemplo $12.99. Di “quiero quesabirria” para empezar tu orden."
+        "Quesabirria is our star ⭐ Three handmade maíz tortillas with juicy birria and melted cheese, plus consomé to dip. Only $12.99. Say “add quesabirria” and I'll start your order.",
+        "La quesabirria es nuestra estrella ⭐ Tres tortillas de maíz hechas a mano con birria jugosa y queso, con consomé para mojar. Solo $12.99. Di “quiero quesabirria” para empezar tu orden."
       );
     if (/(cater|party|event|office|people|personas|fiesta|evento)/.test(q))
       return t(
@@ -81,8 +81,8 @@ export default function DemoClient() {
       );
     if (/(menu|price|cost|how much|cuánto|cuanto|precio|menú)/.test(q))
       return t(
-        "Favorites: 3 Quesabirria Tacos $12.99 · Street Taco $3.50 · Super Burrito $15.50 · 805 Burrito $17.99 · Taco Combo $13.50. (Sample menu — owner to confirm final prices.) Full menu is on this page 👇",
-        "Favoritos: 3 Quesabirria $12.99 · Taco $3.50 · Super Burrito $15.50 · 805 Burrito $17.99 · Combo $13.50. (Menú de ejemplo — precios por confirmar.)"
+        "Favorites: 3 Quesabirria Tacos $12.99 · Street Taco $3.50 · Super Burrito $15.50 · 805 Burrito $17.99 · Taco Combo $13.50. Full menu is on this page 👇",
+        "Favoritos: 3 Quesabirria $12.99 · Taco $3.50 · Super Burrito $15.50 · 805 Burrito $17.99 · Combo $13.50. El menú completo está en esta página 👇"
       );
     if (/(vegetarian|vegan|veggie|vegetariano)/.test(q))
       return t(
@@ -99,8 +99,8 @@ export default function DemoClient() {
         "¡Hola! ¿Hambre? Prueba la quesabirria, o pregúntame por horario, menú o catering."
       );
     return t(
-      `Good question! In the live version I answer from the owner's approved menu and hours. For now, call ${PHONE} — or ask me about menu, hours, quesabirria or catering.`,
-      `¡Buena pregunta! En la versión real respondo con el menú aprobado por el dueño. Por ahora llama al ${PHONE}.`
+      `Good question! For that one, call us at ${PHONE} and we’ll help you right away — or ask me about menu, hours, quesabirria or catering.`,
+      `¡Buena pregunta! Para eso, llámanos al ${PHONE} y te ayudamos enseguida.`
     );
   }
 
@@ -116,11 +116,6 @@ export default function DemoClient() {
 
   return (
     <div className="bg-[#FFF7EA] text-[#2B1608] min-h-screen">
-      {/* Demo banner */}
-      <div className="pt-24 bg-[#7A1E12] text-[#FFE9C9] text-center text-[13px] sm:text-sm font-semibold px-4 py-2.5">
-        Concept demo built free by Prime Mind Intelligence — not the official website yet.
-      </div>
-
       {/* Hero */}
       <header className="relative overflow-hidden bg-gradient-to-b from-[#B33A1F] via-[#C8501F] to-[#E07B2A] text-white">
         <div className="max-w-5xl mx-auto px-5 py-14 sm:py-20 text-center">
@@ -149,7 +144,7 @@ export default function DemoClient() {
       <section id="menu" className="max-w-5xl mx-auto px-5 py-14">
         <h2 className="text-3xl sm:text-4xl font-black text-center mb-2">Favorites</h2>
         <p className="text-center text-[#7A5A43] mb-10 text-sm">
-          Sample menu from public listings — owner to confirm final items &amp; prices.
+          Handmade maíz tortillas, fresh salsas, generous portions. Prices may vary in store.
         </p>
         <div className="grid sm:grid-cols-2 gap-4">
           {MENU.map((i) => (
@@ -167,11 +162,11 @@ export default function DemoClient() {
           ))}
         </div>
 
-        {/* Sample order box */}
+        {/* Order box */}
         <div className="mt-8 bg-[#2B1608] text-[#FFE9C9] rounded-3xl p-6">
-          <h3 className="font-black text-xl mb-3">Your sample order</h3>
+          <h3 className="font-black text-xl mb-3">Your order</h3>
           {cartLines.length === 0 ? (
-            <p className="text-[#FFE9C9]/70 text-sm">Tap “Add to order” — or ask Mena AI below. This demo builds your list; the shop confirms by phone.</p>
+            <p className="text-[#FFE9C9]/70 text-sm">Tap “Add to order” — or ask Mena below. Then call us and we’ll have it hot and ready for pickup.</p>
           ) : (
             <>
               <ul className="space-y-1.5 text-sm">
@@ -183,7 +178,7 @@ export default function DemoClient() {
                 ))}
               </ul>
               <div className="border-t border-white/15 mt-4 pt-3 flex justify-between font-black text-lg">
-                <span>Sample total</span><span>{money(total)}</span>
+                <span>Total</span><span>{money(total)}</span>
               </div>
               <a href={TEL} className="mt-4 inline-block px-7 py-3 rounded-full bg-[#E07B2A] text-white font-black">
                 📞 Call {PHONE} to place pickup
@@ -208,7 +203,7 @@ export default function DemoClient() {
             </div>
           </div>
           <p className="text-[#7A5A43] text-sm mb-6">
-            Answers customers day &amp; night — menu, hours, catering — and builds their order. Demo agent: answers from sample info only.
+            Menu, hours, catering, directions — ask anytime, in English or Spanish. Mena can also build your pickup order.
           </p>
           <div ref={chatRef} className="bg-white rounded-3xl border border-[#F0DFC4] shadow-sm h-80 overflow-y-auto p-4 space-y-3">
             {msgs.map((m, idx) => (
@@ -236,7 +231,6 @@ export default function DemoClient() {
             />
             <button type="submit" className="px-6 py-3.5 rounded-full bg-[#2E7D32] text-white font-black">Send</button>
           </form>
-          <p className="text-center text-xs text-[#A07B5C] mt-4">Powered by Prime Mind Intelligence — concept demo</p>
         </div>
       </section>
 
@@ -250,7 +244,7 @@ export default function DemoClient() {
         <article className="bg-white rounded-3xl p-7 border border-[#F0DFC4] shadow-sm">
           <h2 className="text-2xl font-black mb-3">📍 Visit us</h2>
           <p className="text-[#6B4A33] mb-1"><b>409 State St</b>, Santa Barbara, CA 93101</p>
-          <p className="text-[#6B4A33] mb-1">Open daily <b>10:00 AM – 8:00 PM</b> <span className="text-xs">(listed hours — owner to confirm)</span></p>
+          <p className="text-[#6B4A33] mb-1">Open daily <b>10:00 AM – 8:00 PM</b></p>
           <p className="text-[#6B4A33] mb-5">{PHONE}</p>
           <a
             href="https://www.google.com/maps/search/?api=1&query=Taqueria+Mena+409+State+St+Santa+Barbara+CA"
@@ -274,11 +268,11 @@ export default function DemoClient() {
 
       {/* Owner view */}
       <section className="bg-[#2B1608] text-[#FFE9C9]">
-        <div className="max-w-5xl mx-auto px-5 py-12">
+        <div className="max-w-5xl mx-auto px-5 py-8">
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <h2 className="text-2xl font-black">👀 For the owner: what this does for sales</h2>
-            <button onClick={() => setOwner(!owner)} className="px-5 py-2.5 rounded-full bg-[#E07B2A] text-white font-black text-sm">
-              {owner ? "Hide owner view" : "Show owner view"}
+            <h2 className="text-base font-bold text-[#FFE9C9]/80">For the owner</h2>
+            <button onClick={() => setOwner(!owner)} className="text-sm underline text-[#FFE9C9]/70">
+              {owner ? "Hide" : "Owner view"}
             </button>
           </div>
           {owner && (
@@ -303,12 +297,17 @@ export default function DemoClient() {
               </article>
               <p className="sm:col-span-3 text-sm text-[#FFE9C9]/70 leading-relaxed">
                 If sales dip, we don't guess — the weekly numbers show whether it's searches, calls, reviews or slow hours, and we fix one thing every week.
-                Built free as a concept by <b>Prime Mind Intelligence</b> · primemindintelligence.com/local-business · hello@primemindintelligence.com
               </p>
             </div>
           )}
         </div>
       </section>
+      <footer className="bg-[#2B1608] text-[#FFE9C9]/70 border-t border-white/10">
+        <div className="max-w-5xl mx-auto px-5 py-6 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <p>Taqueria Mena · 409 State St, Santa Barbara, CA 93101 · {PHONE}</p>
+          <p className="text-xs">Built by <a href="/local-business" className="underline hover:text-[#FFE9C9]">Prime Mind Intelligence</a></p>
+        </div>
+      </footer>
     </div>
   );
 }

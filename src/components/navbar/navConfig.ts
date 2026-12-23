@@ -64,6 +64,12 @@ export const NAV_ITEMS: NavItem[] = [
     megaLabel: "Built for Your Industry",
     dropdown: [
       {
+        label: "For Local Businesses",
+        href: "/local-business",
+        description: "Websites, AI booking & sales agents, Google reviews, and automation for local shops.",
+        icon: "M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6M9 10h.01M15 10h.01",
+      },
+      {
         label: "For Startups",
         href: "/solutions/startups",
         description: "MVP engineering, AI-readiness sprints, and rapid go-to-market infrastructure.",

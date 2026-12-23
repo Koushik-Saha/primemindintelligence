@@ -360,13 +360,54 @@ export default function DemoClient() {
         </article>
       </section>
 
-      {/* Reviews */}
-      <section className="max-w-3xl mx-auto px-5 pb-14 text-center">
-        <h2 className="text-3xl font-black mb-4">Customers already love the food ⭐</h2>
-        <p className="text-[#6B4A33] leading-relaxed">
-          The Taqueria Mena family holds a <b>4.7-star DoorDash rating with 700+ ratings</b> at its
-          San Andres St location. This State Street shop deserves the same spotlight — with its own
-          website, reviews and ordering, new customers can find it as easily as regulars do.
+      {/* Google Reviews */}
+      <section className="max-w-5xl mx-auto px-5 pb-16">
+        <div className="text-center mb-8">
+          <p className="text-sm font-black tracking-widest text-[#B33A1F] mb-2">
+            <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-white border border-[#F0DFC4] shadow-sm font-black">
+              <span className="text-[#4285F4]">G</span>
+            </span>{" "}
+            GOOGLE REVIEWS
+          </p>
+          <h2 className="text-3xl sm:text-4xl font-black mb-3">Customers already love the food ⭐</h2>
+          <p className="text-[#6B4A33] leading-relaxed max-w-2xl mx-auto">
+            <b className="text-[#2B1608]">4.6 ★ from 55 Google reviews</b> at our sister location,
+            1501 San Andres St — and <b className="text-[#2B1608]">4.7 on DoorDash (700+ ratings)</b>.
+            Same family, same recipes, now on State Street.
+          </p>
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {[
+            { name: "Ashely", date: "July 2026", quote: "Best shrimp tacos in SB! They’re open late too… the price is great…" },
+            { name: "Collin", date: "July 2026", quote: "The best tacos I’ve had in Santa Barbara… The meat is juicy, perfectly seasoned, and packed with flavor." },
+            { name: "Andrew", date: "May 2026", quote: "Excellent tacos and super friendly staff" },
+            { name: "Maria", date: "March 2026", quote: "Very good food, I loved their burritos and mulitas, good flavor and overall service." },
+            { name: "Vanessa", date: "May 2025", quote: "The huaraches are delicious, and the quesabirria tacos were yummy… Everything was fresh, delicious, and definitely homemade." },
+            { name: "Carlos", date: "May 2025", quote: "Me and my family always come to eat here and the food is always fresh and hot… I recomend the Handmade Quesadillas and the Quesabirrias. 5 Stars" },
+          ].map((r) => (
+            <article key={r.name + r.date} className="bg-white rounded-3xl p-6 border border-[#F0DFC4] shadow-sm flex flex-col">
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-[#F59E0B] tracking-wide" aria-label="5 out of 5 stars">★★★★★</span>
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-[#6B4A33]">
+                  <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-white border border-[#F0DFC4] font-black text-[#4285F4]">G</span>
+                  Google
+                </span>
+              </div>
+              <p className="text-[#3D2412] leading-relaxed flex-1">“{r.quote}”</p>
+              <p className="mt-4 text-sm">
+                <b>{r.name}</b> <span className="text-[#6B4A33]">· {r.date} · San Andres St location</span>
+              </p>
+            </article>
+          ))}
+        </div>
+        <p className="text-center mt-8">
+          <a
+            href="https://www.google.com/maps/search/?api=1&query=Taqueria+Mena+1501+San+Andres+St+Santa+Barbara+CA"
+            target="_blank" rel="noreferrer"
+            className="inline-block px-6 py-3 rounded-full bg-[#B33A1F] text-white font-black"
+          >
+            Read more on Google →
+          </a>
         </p>
       </section>
 

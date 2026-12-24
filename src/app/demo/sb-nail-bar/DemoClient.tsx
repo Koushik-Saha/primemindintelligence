@@ -28,23 +28,69 @@ const REVIEWS = [
   { name: "Google reviewer", text: "Fast and friendly service. My daughters and I were very happy with our nails and pedicures. Thanks!", source: "Google review" },
 ];
 
-const TIMES = ["9:30 AM", "10:30 AM", "11:30 AM", "12:30 PM", "1:30 PM", "2:30 PM", "3:30 PM", "4:30 PM", "5:30 PM", "6:30 PM"];
+// ---- Scheduling: any date today → +60 days, slots from salon hours ----
+const MAX_DAYS_AHEAD = 60;
 
+function toISODate(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function addDays(d: Date, n: number) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+}
+function parseISODate(iso: string) {
+  const [y, m, day] = iso.split("-").map(Number);
+  return new Date(y, m - 1, day);
+}
+function prettyDate(iso: string) {
+  return parseISODate(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+}
+function salonHours(iso: string) {
+  // Mon–Sat 9 AM–8 PM · Sun 10 AM–7 PM
+  return parseISODate(iso).getDay() === 0 ? { open: 10, close: 19 } : { open: 9, close: 20 };
+}
+function formatSlot(mins: number) {
+  const h24 = Math.floor(mins / 60);
+  const m = mins % 60;
+  const suffix = h24 >= 12 ? "PM" : "AM";
+  const h = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+// All bookable start times for a date: every 30 min, last start leaves room
+// for the service before close; past times today are removed.
+function slotsFor(iso: string, serviceMins = 30): string[] {
+  const { open, close } = salonHours(iso);
+  const now = new Date();
+  const isToday = iso === toISODate(now);
+  const earliest = isToday ? now.getHours() * 60 + now.getMinutes() + 30 : 0;
+  const out: string[] = [];
+  for (let t = open * 60; t + serviceMins <= close * 60; t += 30) {
+    if (t >= earliest) out.push(formatSlot(t));
+  }
+  return out;
+}
+// Suggested (popular) times first, then the rest.
+const POPULAR = ["10:30 AM", "11:30 AM", "2:30 PM", "3:30 PM", "4:30 PM", "5:30 PM"];
+function suggestedSlots(iso: string, serviceMins = 30): string[] {
+  const all = slotsFor(iso, serviceMins);
+  const pop = POPULAR.filter((t) => all.includes(t));
+  return pop.length ? pop : all.slice(0, 6);
+}
 function nextDays(n: number) {
-  const out: { label: string; value: string }[] = [];
+  const out: { label: string; value: string; iso: string }[] = [];
   const d = new Date();
   for (let i = 0; i < n; i++) {
-    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate() + i);
+    const day = addDays(d, i);
+    const iso = toISODate(day);
     const label = i === 0 ? "Today" : i === 1 ? "Tomorrow" : day.toLocaleDateString("en-US", { weekday: "short" });
-    const value = day.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-    out.push({ label: `${label} · ${value}`, value });
+    const value = prettyDate(iso);
+    out.push({ label: `${label} · ${value}`, value, iso });
   }
   return out;
 }
 
 type Msg = { from: "bot" | "user"; text: string };
-type Booking = { number: string; service: string; price: number; date: string; time: string; name: string; phone: string; notes: string };
-type Step = "idle" | "service" | "date" | "time" | "name" | "phone" | "done";
+type Booking = { number: string; service: string; price: number; date: string; dateISO?: string; time: string; name: string; phone: string; email?: string; notes: string; emailSent?: boolean; customerEmailSent?: boolean };
+type Step = "idle" | "service" | "date" | "time" | "name" | "phone" | "email" | "done";
 
 export default function DemoClient() {
   const [owner, setOwner] = useState(false);
@@ -57,10 +103,14 @@ export default function DemoClient() {
 
   // Booking form state
   const [serviceId, setServiceId] = useState("basic-pedi");
-  const [date, setDate] = useState(nextDays(7)[0].value);
+  const [dateISO, setDateISO] = useState(toISODate(addDays(new Date(), 1)));
+  const [calMonth, setCalMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+  const [showAllTimes, setShowAllTimes] = useState(false);
   const [time, setTime] = useState("2:30 PM");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [sending, setSending] = useState(false);
   const [notes, setNotes] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [booking, setBooking] = useState<Booking | null>(null);
@@ -83,25 +133,55 @@ export default function DemoClient() {
 
   const service = SERVICES.find((s) => s.id === serviceId) || SERVICES[0];
   const days = nextDays(7);
+  const todayISO = toISODate(new Date());
+  const maxISO = toISODate(addDays(new Date(), MAX_DAYS_AHEAD));
+  const formSlots = slotsFor(dateISO, service.mins);
+  const formSuggested = suggestedSlots(dateISO, service.mins);
 
-  function confirmBooking(b: Booking) {
-    setBooking(b);
-    try { localStorage.setItem(BOOKING_KEY, JSON.stringify(b)); } catch { /* ignore */ }
+  function pickDate(iso: string, svcMins = service.mins) {
+    setDateISO(iso);
+    setShowAllTimes(false);
+    const sugg = suggestedSlots(iso, svcMins);
+    if (sugg.length && !slotsFor(iso, svcMins).includes(time)) setTime(sugg[0]);
+    else if (sugg.length && !sugg.includes(time)) setTime(sugg[0]);
   }
 
-  function submitForm() {
+  async function confirmBooking(b: Booking): Promise<Booking> {
+    // Notify the salon by email; UI shows the true result.
+    let final = b;
+    try {
+      const res = await fetch("/api/demo/sb-nail-bar/booking", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(b),
+      });
+      const data = await res.json().catch(() => null);
+      final = { ...b, emailSent: Boolean(data?.emailSent), customerEmailSent: Boolean(data?.customerEmailSent) };
+    } catch {
+      final = { ...b, emailSent: false, customerEmailSent: false };
+    }
+    setBooking(final);
+    try { localStorage.setItem(BOOKING_KEY, JSON.stringify(final)); } catch { /* ignore */ }
+    return final;
+  }
+
+  async function submitForm() {
     const e: Record<string, string> = {};
     if (!name.trim()) e.name = "Please enter your name.";
     if (phone.replace(/\D/g, "").length < 7) e.phone = "Please enter a valid phone number.";
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = "That email looks incomplete.";
+    if (!formSlots.includes(time)) e.time = "Please pick an available time.";
     setErrors(e);
     if (Object.keys(e).length) return;
-    confirmBooking({
+    setSending(true);
+    await confirmBooking({
       number: "SB-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
-      service: service.name, price: service.price, date, time,
-      name: name.trim(), phone: phone.trim(), notes: notes.trim(),
+      service: service.name, price: service.price, date: prettyDate(dateISO), dateISO, time,
+      name: name.trim(), phone: phone.trim(), email: email.trim() || undefined, notes: notes.trim(),
     });
+    setSending(false);
     setShowBooking(false);
-    document.getElementById("confirmation")?.scrollIntoView({ behavior: "smooth" });
+    setTimeout(() => document.getElementById("confirmation")?.scrollIntoView({ behavior: "smooth" }), 50);
   }
 
   function openBooking(id?: string) {
@@ -116,7 +196,7 @@ export default function DemoClient() {
     if (svc) {
       setDraft({ service: svc.name, price: svc.price });
       setStep("date");
-      bot(`Great choice — ${svc.name}, $${svc.price}, about ${svc.mins} min. Which day? Tap one below or type e.g. "tomorrow".`);
+      bot(`Great choice — ${svc.name}, $${svc.price}, about ${svc.mins} min. Which day? Tap a suggestion, pick any date in the next 2 months below, or type e.g. "tomorrow".`);
     } else {
       setStep("service");
       bot("I'd love to book you! Which service? " + SERVICES.slice(0, 5).map((s) => `${s.name} ($${s.price})`).join(" · ") + " — tap a service below or type its name.");
@@ -136,19 +216,34 @@ export default function DemoClient() {
       bot("I didn't catch that service. Try: manicure, pedicure, gel, French, or acrylic fill-in."); return;
     }
     if (step === "date") {
-      const match = days.find((d) => q.includes(d.value.toLowerCase()) || (q.includes("today") && d.label.startsWith("Today")) || (q.includes("tomorrow") && d.label.startsWith("Tomorrow")));
-      const chosen = match || days[1];
-      setDraft((d) => ({ ...d, date: chosen.value }));
+      const svcMins = SERVICES.find((s) => s.name === draft.service)?.mins || 30;
+      let iso: string | null = null;
+      const isoMatch = text.match(/\d{4}-\d{2}-\d{2}/);
+      if (isoMatch && isoMatch[0] >= todayISO && isoMatch[0] <= maxISO) iso = isoMatch[0];
+      else {
+        const match = days.find((d) => q.includes(d.value.toLowerCase()) || (q.includes("today") && d.label.startsWith("Today")) || (q.includes("tomorrow") && d.label.startsWith("Tomorrow")));
+        const inDays = q.match(/in (\d+) days?/);
+        if (match) iso = match.iso;
+        else if (inDays) { const n = Math.min(MAX_DAYS_AHEAD, parseInt(inDays[1], 10)); iso = toISODate(addDays(new Date(), n)); }
+        else if (q.includes("next week")) iso = toISODate(addDays(new Date(), 7));
+        else if (q.includes("next month")) iso = toISODate(addDays(new Date(), 30));
+      }
+      if (!iso) { bot("Tap a suggested day, use the date picker below (any date in the next 2 months), or type \"tomorrow\" / \"in 10 days\"."); return; }
+      const sugg = suggestedSlots(iso, svcMins);
+      if (!sugg.length) { bot(`Sorry, no times left on ${prettyDate(iso)} — please pick another date.`); return; }
+      setDraft((d) => ({ ...d, date: prettyDate(iso), dateISO: iso }));
       setStep("time");
-      bot(`${chosen.value} it is. What time? We have ${TIMES.slice(0, 5).join(", ")} and more — tap a time or type one.`); return;
+      bot(`${prettyDate(iso)} it is. Popular times: ${sugg.join(", ")}. Tap one, or type any time we're open (${salonHours(iso).open === 10 ? "10 AM–7 PM Sundays" : "9 AM–8 PM"}).`); return;
     }
     if (step === "time") {
-      const match = TIMES.find((t) => q.replace(/\s/g, "").includes(t.toLowerCase().replace(/\s/g, ""))) ||
-        TIMES.find((t) => q.includes(t.split(":")[0]));
-      const chosen = match || "2:30 PM";
-      setDraft((d) => ({ ...d, time: chosen }));
+      const svcMins = SERVICES.find((s) => s.name === draft.service)?.mins || 30;
+      const all = slotsFor(draft.dateISO || todayISO, svcMins);
+      const match = all.find((t) => q.replace(/\s/g, "").includes(t.toLowerCase().replace(/\s/g, ""))) ||
+        all.find((t) => q.includes(t.split(":")[0]) && q.includes(t.slice(-2).toLowerCase()));
+      if (!match) { bot(`That time isn't available. Open times: ${suggestedSlots(draft.dateISO || todayISO, svcMins).join(", ")} — tap one below.`); return; }
+      setDraft((d) => ({ ...d, time: match }));
       setStep("name");
-      bot(`${chosen} — almost done. What's your name?`); return;
+      bot(`${match} — almost done. What's your name?`); return;
     }
     if (step === "name") {
       setDraft((d) => ({ ...d, name: text }));
@@ -157,15 +252,24 @@ export default function DemoClient() {
     }
     if (step === "phone") {
       if (text.replace(/\D/g, "").length < 7) { bot("That number looks short — please type your full phone number."); return; }
+      setDraft((d) => ({ ...d, phone: text }));
+      setStep("email");
+      bot("Want an email confirmation too? Type your email, or tap Skip."); return;
+    }
+    if (step === "email") {
+      const skip = q === "skip" || q === "no" || q === "no thanks";
+      if (!skip && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) { bot("That email looks incomplete — type it again, or tap Skip."); return; }
       const b: Booking = {
         number: "SB-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
         service: draft.service || service.name, price: draft.price || service.price,
-        date: draft.date || days[0].value, time: draft.time || "2:30 PM",
-        name: draft.name || "Guest", phone: text, notes: "",
+        date: draft.date || days[1].value, dateISO: draft.dateISO, time: draft.time || "2:30 PM",
+        name: draft.name || "Guest", phone: draft.phone || "", email: skip ? undefined : text, notes: "",
       };
-      confirmBooking(b);
       setStep("done");
-      bot(`You're booked, ${b.name.split(" ")[0]}! 🎉 ${b.service} on ${b.date} at ${b.time}. Confirmation ${b.number}. Tap "Text salon" below to send it to us, or just show this screen when you arrive. Pay at the salon — no card needed now.`);
+      bot(`Booking you now, ${b.name.split(" ")[0]}…`);
+      void confirmBooking(b).then((final) => {
+        bot(`You're booked! 🎉 ${final.service} on ${final.date} at ${final.time}. Confirmation ${final.number}. ${final.emailSent ? "We've emailed the salon your appointment" + (final.customerEmailSent ? " and sent your email confirmation." : ".") : "Tap \"Text salon\" below to send it to us, or just show this screen when you arrive."} Pay at the salon — no card needed now.`);
+      });
       return;
     }
 
@@ -272,20 +376,64 @@ export default function DemoClient() {
               </select>
             </label>
             <div>
-              <p className="text-sm font-semibold mb-2">Day</p>
+              <p className="text-sm font-semibold mb-2">Day — suggestions</p>
               <div className="flex flex-wrap gap-2">
-                {days.map((d) => (
-                  <button key={d.value} onClick={() => setDate(d.value)} className={`rounded-full px-4 py-2 text-sm font-medium ${date === d.value ? "bg-[#5b2a26] text-white" : "bg-[#f7d9d4]"}`}>{d.label}</button>
+                {days.slice(0, 4).map((d) => (
+                  <button key={d.iso} onClick={() => pickDate(d.iso)} className={`rounded-full px-4 py-2 text-sm font-medium ${dateISO === d.iso ? "bg-[#5b2a26] text-white" : "bg-[#f7d9d4]"}`}>{d.label}</button>
                 ))}
               </div>
+              <p className="text-sm font-semibold mt-4 mb-2">…or pick any date (next 2 months)</p>
+              <div className="rounded-2xl border border-[#e8ccc6] p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <button aria-label="Previous month" disabled={calMonth <= new Date(new Date().getFullYear(), new Date().getMonth(), 1)}
+                    onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1))}
+                    className="rounded-full bg-[#f7d9d4] w-9 h-9 font-bold disabled:opacity-30">‹</button>
+                  <p className="font-semibold text-sm">{calMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</p>
+                  <button aria-label="Next month" disabled={toISODate(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1)) > maxISO}
+                    onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1))}
+                    className="rounded-full bg-[#f7d9d4] w-9 h-9 font-bold disabled:opacity-30">›</button>
+                </div>
+                <div className="grid grid-cols-7 gap-1 text-center text-xs text-[#a07a74] mb-1">
+                  {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((d) => <span key={d}>{d}</span>)}
+                </div>
+                <div className="grid grid-cols-7 gap-1">
+                  {Array.from({ length: new Date(calMonth.getFullYear(), calMonth.getMonth(), 1).getDay() }).map((_, i) => <span key={"x" + i} />)}
+                  {Array.from({ length: new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 0).getDate() }, (_, i) => {
+                    const iso = toISODate(new Date(calMonth.getFullYear(), calMonth.getMonth(), i + 1));
+                    const disabled = iso < todayISO || iso > maxISO || slotsFor(iso, service.mins).length === 0;
+                    return (
+                      <button key={iso} disabled={disabled} onClick={() => pickDate(iso)}
+                        className={`rounded-full py-2 text-sm font-medium ${dateISO === iso ? "bg-[#5b2a26] text-white" : disabled ? "text-[#d8c4c0]" : "bg-[#fff1ee] hover:bg-[#f7d9d4]"}`}>
+                        {i + 1}
+                      </button>
+                    );
+                  })}
+                </div>
+                <label className="block text-xs font-semibold mt-3">Jump to date
+                  <input type="date" value={dateISO} min={todayISO} max={maxISO}
+                    onChange={(e) => { if (e.target.value) { pickDate(e.target.value); const d = parseISODate(e.target.value); setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1)); } }}
+                    className="mt-1 w-full rounded-xl border border-[#e8ccc6] p-2" />
+                </label>
+              </div>
+              <p className="text-sm mt-2">Selected: <strong>{prettyDate(dateISO)}</strong> · open {salonHours(dateISO).open === 10 ? "10 AM–7 PM" : "9 AM–8 PM"}</p>
             </div>
             <div>
-              <p className="text-sm font-semibold mb-2">Time</p>
-              <div className="flex flex-wrap gap-2">
-                {TIMES.map((t) => (
-                  <button key={t} onClick={() => setTime(t)} className={`rounded-full px-4 py-2 text-sm font-medium ${time === t ? "bg-[#5b2a26] text-white" : "bg-[#f7d9d4]"}`}>{t}</button>
-                ))}
-              </div>
+              <p className="text-sm font-semibold mb-2">Time — popular times</p>
+              {formSlots.length === 0 ? (
+                <p className="text-sm text-red-600">No times left this day — please pick another date.</p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    {(showAllTimes ? formSlots : formSuggested).map((t) => (
+                      <button key={t} onClick={() => setTime(t)} className={`rounded-full px-4 py-2 text-sm font-medium ${time === t ? "bg-[#5b2a26] text-white" : "bg-[#f7d9d4]"}`}>{t}</button>
+                    ))}
+                  </div>
+                  <button onClick={() => setShowAllTimes(!showAllTimes)} className="mt-2 text-sm underline text-[#8a4b44]">
+                    {showAllTimes ? "Show popular times only" : `See all ${formSlots.length} times`}
+                  </button>
+                  {errors.time && <p className="text-red-600 text-xs mt-1">{errors.time}</p>}
+                </>
+              )}
             </div>
             <label className="block text-sm font-semibold">Your name
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sofia Martinez" className="mt-1 w-full rounded-xl border border-[#e8ccc6] p-3" />
@@ -295,10 +443,15 @@ export default function DemoClient() {
               <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="(805) 555-0123" className="mt-1 w-full rounded-xl border border-[#e8ccc6] p-3" />
               {errors.phone && <span className="text-red-600 text-xs">{errors.phone}</span>}
             </label>
+            <label className="block text-sm font-semibold">Email for confirmation (optional)
+              <input value={email} onChange={(e) => setEmail(e.target.value)} inputMode="email" placeholder="you@example.com" className="mt-1 w-full rounded-xl border border-[#e8ccc6] p-3" />
+              {errors.email && <span className="text-red-600 text-xs">{errors.email}</span>}
+            </label>
             <label className="block text-sm font-semibold">Notes (optional)
               <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Tech request, nail art idea, party size…" className="mt-1 w-full rounded-xl border border-[#e8ccc6] p-3" />
             </label>
-            <button onClick={submitForm} className="w-full rounded-full bg-[#5b2a26] text-white py-4 font-semibold text-lg">Confirm booking · {service.name} ${service.price}</button>
+            <button onClick={submitForm} disabled={sending} className="w-full rounded-full bg-[#5b2a26] text-white py-4 font-semibold text-lg disabled:opacity-50">{sending ? "Booking…" : `Confirm booking · ${service.name} $${service.price}`}</button>
+            <p className="text-xs text-center text-[#8a6a66]">We email the salon your appointment right away.</p>
             <button onClick={() => setShowBooking(false)} className="w-full text-sm text-[#8a6a66] underline">Back</button>
           </div>
         )}
@@ -310,6 +463,7 @@ export default function DemoClient() {
             <p className="mt-2">{booking.service} · ${booking.price}</p>
             <p>{booking.date} at {booking.time}</p>
             <p className="mt-1 text-sm opacity-80">Confirmation {booking.number} · Pay at salon</p>
+            <p className="mt-2 text-sm">{booking.emailSent ? `📧 Salon emailed your appointment${booking.customerEmailSent ? " · confirmation sent to your email" : ""}` : "📲 Tap below to text the salon your booking"}</p>
             <div className="mt-5 grid gap-3">
               <a href={`sms:${SMS_NUM}?&body=${smsBody}`} className="rounded-full bg-white text-[#5b2a26] py-3 font-semibold">📲 Text booking to salon</a>
               <a href={TEL} className="rounded-full bg-white/15 py-3 font-semibold">📞 Call {PHONE} to confirm</a>
@@ -336,6 +490,7 @@ export default function DemoClient() {
         {owner && (
           <div className="mt-4 text-left rounded-3xl bg-white border border-[#f3ddd8] p-6 space-y-4 text-sm">
             <h3 className="font-bold">What this system does for SB Nail Bar</h3>
+            <p><strong>Booking email (automatic):</strong> every website/AI booking emails the salon instantly — service, date, time, customer name & phone — and the customer gets a confirmation email too. Customers pick any date up to 2 months ahead, with popular times suggested first.</p>
             <p><strong>Missed-call text (automatic):</strong> “Hi, this is SB Nail Bar — sorry we missed your call! Book here in 1 minute: primemindintelligence.com/demo/sb-nail-bar or reply with your service + time. 💅”</p>
             <p><strong>Review replies (drafted for you):</strong> every Google review answered within a day, in your voice — happy clients thanked by name, unhappy ones invited back privately before they spread.</p>
             <p><strong>Rebooking reminder:</strong> 3 weeks after a gel set, client gets “Time for your fill? Your usual Saturday 2:30 is open — tap to book.”</p>
@@ -388,17 +543,28 @@ export default function DemoClient() {
                 </div>
               )}
               {step === "date" && (
-                <div className="flex flex-wrap gap-2">
-                  {days.map((d) => (
-                    <button key={d.value} onClick={() => handleChat(d.label)} className="rounded-full bg-[#f7d9d4] px-3 py-2 text-xs font-semibold">{d.label}</button>
-                  ))}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {days.slice(0, 4).map((d) => (
+                      <button key={d.iso} onClick={() => handleChat(d.label)} className="rounded-full bg-[#f7d9d4] px-3 py-2 text-xs font-semibold">{d.label}</button>
+                    ))}
+                  </div>
+                  <label className="block text-xs font-semibold">📅 Pick any date (next 2 months)
+                    <input type="date" min={todayISO} max={maxISO} className="mt-1 w-full rounded-xl border border-[#e8ccc6] p-2 bg-white"
+                      onChange={(e) => { if (e.target.value) handleChat(e.target.value); }} />
+                  </label>
                 </div>
               )}
               {step === "time" && (
                 <div className="flex flex-wrap gap-2">
-                  {TIMES.map((t) => (
+                  {suggestedSlots(draft.dateISO || todayISO, SERVICES.find((s) => s.name === draft.service)?.mins || 30).map((t) => (
                     <button key={t} onClick={() => handleChat(t)} className="rounded-full bg-[#f7d9d4] px-3 py-2 text-xs font-semibold">{t}</button>
                   ))}
+                </div>
+              )}
+              {step === "email" && (
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => handleChat("Skip")} className="rounded-full bg-[#f7d9d4] px-3 py-2 text-xs font-semibold">Skip email</button>
                 </div>
               )}
               {step === "done" && booking && (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import QRCode from "qrcode";
 
 const PHONE = "(805) 770-2444";
 const TEL = "tel:+18057702444";
@@ -76,6 +77,18 @@ export default function DemoClient() {
   const [tableNo, setTableNo] = useState("");
   const [platterPeople, setPlatterPeople] = useState(8);
   const [slot, setSlot] = useState("");
+  const [slotDate, setSlotDate] = useState("");
+  const [toast, setToast] = useState("");
+  const [qrUrl, setQrUrl] = useState("");
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function showToast(text: string) {
+    setToast(text);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(""), 3500);
+  }
+  function scrollToId(id: string) {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   const bounds = useMemo(dateBounds, []);
 
   useEffect(() => {
@@ -90,8 +103,37 @@ export default function DemoClient() {
       const savedOrder = localStorage.getItem(ORDER_KEY);
       if (savedOrder) setOrder(JSON.parse(savedOrder) as Order);
     } catch { /* ignore */ }
+    const params = new URLSearchParams(window.location.search);
+    const t = (params.get("table") || "").replace(/[^0-9A-Za-z-]/g, "").slice(0, 8);
+    if (t) {
+      setTableNo(t);
+      setForm((f) => ({ ...f, notes: f.notes ? f.notes : `Table ${t}` }));
+      setTimeout(() => showToast(`📱 You're ordering from Table ${t} — add items and checkout, kitchen sees your table.`), 400);
+    }
     setHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const tableLink = useMemo(() => {
+    const base = "https://www.primemindintelligence.com/demo/best-bbq";
+    return tableNo.trim() ? `${base}?table=${encodeURIComponent(tableNo.trim())}#menu` : `${base}#menu`;
+  }, [tableNo]);
+
+  useEffect(() => {
+    let cancelled = false;
+    QRCode.toDataURL(tableLink, { width: 320, margin: 2, color: { dark: "#2A1408", light: "#FFFFFF" } })
+      .then((url) => { if (!cancelled) setQrUrl(url); })
+      .catch(() => { if (!cancelled) setQrUrl(""); });
+    return () => { cancelled = true; };
+  }, [tableLink]);
+
+  function startTableOrder() {
+    const t = tableNo.trim() || "1";
+    setTableNo(t);
+    setForm((f) => ({ ...f, notes: f.notes.includes(`Table ${t}`) ? f.notes : (f.notes ? `${f.notes} · Table ${t}` : `Table ${t}`) }));
+    showToast(`📱 Table ${t} set — pick your food, checkout, kitchen sees Table ${t}.`);
+    scrollToId("menu");
+  }
 
   useEffect(() => {
     if (hydrated) { try { localStorage.setItem(CART_KEY, JSON.stringify(cart)); } catch { /* ignore */ } }
@@ -103,7 +145,13 @@ export default function DemoClient() {
   const count = MENU.reduce((s, i) => s + (cart[i.id] || 0), 0);
   const cartLines = MENU.filter((i) => cart[i.id]);
 
-  function add(id: string, n = 1) { setCart((c) => ({ ...c, [id]: Math.max(0, (c[id] || 0) + n) })); }
+  function add(id: string, n = 1, silent = false) {
+    setCart((c) => ({ ...c, [id]: Math.max(0, (c[id] || 0) + n) }));
+    if (!silent && n > 0) {
+      const item = MENU.find((i) => i.id === id);
+      if (item) showToast(`✅ Added ${n > 1 ? `${n} × ` : ""}${item.name} — tap View cart below to checkout.`);
+    }
+  }
   function setQty(id: string, qty: number) {
     setCart((c) => { const next = { ...c }; if (qty <= 0) delete next[id]; else next[id] = Math.min(99, qty); return next; });
   }
@@ -123,7 +171,7 @@ export default function DemoClient() {
     if (!form.name.trim()) e.name = "Please enter your name.";
     if (form.phone.replace(/\D/g, "").length < 7) e.phone = "Please enter a valid phone number.";
     if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) e.email = "That email looks incomplete.";
-    if (form.pickup === "Scheduled" && !slot) e.scheduled = "Pick a pickup slot.";
+    if (form.pickup === "Scheduled" && (!slot || !slotDate)) e.scheduled = "Pick a pickup date and slot.";
     if (cartLines.some((i) => i.cat.includes("21+")) && !ageOk) e.age = "Please confirm you are 21+ — ID checked at pickup.";
     if (cartLines.length === 0) e.cart = "Your cart is empty.";
     setErrors(e);
@@ -132,7 +180,7 @@ export default function DemoClient() {
     const placed: Order = {
       number: "BBQ-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
       name: form.name.trim(), phone: form.phone.trim(),
-      pickup: form.pickup === "Scheduled" ? `Pre-order slot: ${slot}` : form.pickup,
+      pickup: form.pickup === "Scheduled" ? `Pre-order: ${slotDate} at ${slot}` : form.pickup,
       notes: form.notes.trim(), payment: form.payment,
       lines: cartLines.map((i) => ({ name: i.name, qty: cart[i.id], price: i.price })),
       subtotal, tax, total, placedAt: new Date().toLocaleString(),
@@ -183,7 +231,7 @@ export default function DemoClient() {
       // avoid double-adding generic "family deal" + specific
       const uniq = found.filter((i, idx) => !(i.id === "family2" && found.some((f) => f.id === "family1") && idx > 0 && !q.includes("family deal 2")));
       if (uniq.length) {
-        uniq.forEach((i) => add(i.id));
+        uniq.forEach((i) => add(i.id, 1, true));
         const names = uniq.map((i) => i.name).join(", ");
         return t(`Added ${names} ✅ Tap the cart button below to checkout for pickup. Anything else?`,
                  `Agregué ${names} ✅ Toca el carrito abajo para confirmar. ¿Algo más?`);
@@ -247,10 +295,11 @@ export default function DemoClient() {
           </p>
           <p className="text-white/85 mb-8">Open daily 10:30 AM – 8 PM · {PHONE}</p>
           <div className="flex flex-wrap justify-center gap-3">
-            <a href="#menu" className="px-7 py-3.5 rounded-full bg-white text-[#6B2A12] font-black shadow-lg">Order pickup</a>
+            <button type="button" onClick={() => scrollToId("menu")} className="px-7 py-3.5 rounded-full bg-white text-[#6B2A12] font-black shadow-lg active:scale-95 transition">Order pickup</button>
             <a href={TEL} className="px-7 py-3.5 rounded-full bg-[#2E7D32] text-white font-black shadow-lg">📞 Call us</a>
-            <a href="#assistant" className="px-7 py-3.5 rounded-full border-2 border-white/70 text-white font-black">💬 Ask Smoky AI</a>
+            <button type="button" onClick={() => scrollToId("assistant")} className="px-7 py-3.5 rounded-full border-2 border-white/70 text-white font-black active:scale-95 transition">💬 Ask Smoky AI</button>
           </div>
+          {tableNo && <p className="mt-6 inline-block px-5 py-2.5 rounded-full bg-[#2E7D32] text-white font-black">📱 Ordering from Table {tableNo}</p>}
           <p className="mt-8 text-sm text-[#FFE3C2]">⭐ <b>4.2 on Google (285 reviews)</b> · 4.5 on Uber Eats (500+ ratings)</p>
           <div className="mt-5 inline-flex flex-wrap justify-center gap-2 text-sm font-bold">
             <span className="px-4 py-2 rounded-full bg-white/15 border border-white/25">🔴 Weekend busy · pickup wait ~25 min <span className="font-semibold text-[#FFC98A]">(live sample)</span></span>
@@ -260,7 +309,7 @@ export default function DemoClient() {
         </div>
       </header>
 
-      <section id="menu" className="max-w-5xl mx-auto px-5 py-14">
+      <section id="menu" className="max-w-5xl mx-auto px-5 py-14 scroll-mt-4">
         <h2 className="text-3xl sm:text-4xl font-black text-center mb-2">Menu</h2>
         <p className="text-center text-[#8A6248] mb-10 text-sm">Dinners &amp; combos come with beans, garlic bread &amp; salads. Prices from our online menu — confirm in store.</p>
         {CATS.map((cat) => (
@@ -313,7 +362,7 @@ export default function DemoClient() {
                 <div className="flex justify-between font-black text-lg"><span>Total</span><span>{money(total)}</span></div>
               </div>
               <button onClick={() => setView("checkout")} className="mt-4 w-full sm:w-auto px-8 py-3.5 rounded-full bg-[#E07B2A] text-white font-black active:scale-95 transition">Checkout → {money(total)}</button>
-              <button onClick={() => setCart({})} className="ml-3 text-sm underline text-[#FFE3C2]/70">Clear cart</button>
+              <button onClick={() => { setCart({}); showToast("Cart cleared."); }} className="ml-3 text-sm underline text-[#FFE3C2]/70">Clear cart</button>
             </>
           )}
         </div>
@@ -323,13 +372,30 @@ export default function DemoClient() {
       <section className="max-w-5xl mx-auto px-5 pb-14 grid md:grid-cols-3 gap-5">
         <article className="bg-white rounded-3xl p-6 border border-[#F2DFC8] shadow-sm">
           <h2 className="text-xl font-black mb-2">📱 QR table ordering</h2>
-          <div className="w-28 h-28 mx-auto my-4 grid grid-cols-7 gap-1" aria-label="QR code concept">
-            {Array.from({length:49}).map((_,idx)=>(<span key={idx} className={`rounded-[2px] ${(idx*7+idx)%3===0||idx<8||idx>40?"bg-[#2A1408]":"bg-[#F2DFC8]"}`} />))}
+          <p className="text-sm text-[#6B4A33] mb-3">Pick a table — the QR code below is real. Scan it and this page opens with that table already set, no counter line.</p>
+          <div className="flex flex-wrap gap-2 mb-4" role="group" aria-label="Choose table number">
+            {[1,2,3,4,5,6,7,8,9,10,11,12].map((n) => (
+              <button type="button" key={n} onClick={() => { setTableNo(String(n)); showToast(`Table ${n} selected — QR updated.`); }}
+                className={`w-11 h-11 rounded-full font-black border active:scale-95 transition ${tableNo === String(n) ? "bg-[#A64B1F] text-white border-[#A64B1F]" : "bg-white border-[#EAD2B4] text-[#6B2A12]"}`}>{n}</button>
+            ))}
           </div>
-          <p className="text-sm text-[#6B4A33] mb-3">Big store, busy weekend: guests scan the table QR, order &amp; pay at pickup, kitchen sees table number — no line at the counter.</p>
-          <div className="flex gap-2">
-            <input value={tableNo} onChange={(e)=>setTableNo(e.target.value)} placeholder="Table #" className="flex-1 min-w-0 px-4 py-2.5 rounded-full border border-[#EAD2B4] outline-none" />
-            <button onClick={()=>{ if(tableNo.trim()){ setForm(f=>({...f,notes:(f.notes?f.notes+" · ":"")+"Table "+tableNo.trim()})); send("Table "+tableNo.trim()+" ordering"); } }} className="px-5 py-2.5 rounded-full bg-[#A64B1F] text-white font-black text-sm">Start</button>
+          <div className="flex gap-2 mb-4">
+            <input value={tableNo} onChange={(e)=>setTableNo(e.target.value.replace(/[^0-9A-Za-z-]/g,"").slice(0,8))} placeholder="Table #" inputMode="numeric" aria-label="Table number" className="flex-1 min-w-0 px-4 py-3 rounded-full border border-[#EAD2B4] outline-none" />
+            <button type="button" onClick={startTableOrder} className="px-5 py-3 rounded-full bg-[#A64B1F] text-white font-black text-sm active:scale-95 transition">Order from table{tableNo ? ` ${tableNo}` : ""}</button>
+          </div>
+          {qrUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={qrUrl} alt={`QR code to order from table ${tableNo || "—"}`} className="w-44 h-44 mx-auto rounded-2xl border border-[#F2DFC8] bg-white p-2" />
+          ) : (
+            <div className="w-44 h-44 mx-auto rounded-2xl border border-[#F2DFC8] bg-[#FFF1DE] flex items-center justify-center text-sm font-bold text-[#8A6248]">Generating QR…</div>
+          )}
+          <p className="text-center text-xs text-[#8A6248] mt-3 break-all">{tableLink}</p>
+          <div className="flex gap-2 mt-4">
+            <button type="button" onClick={async () => {
+              try { await navigator.clipboard.writeText(tableLink); showToast("🔗 Table link copied — paste it anywhere."); }
+              catch { showToast("Copy failed — long-press the link above to copy."); }
+            }} className="flex-1 py-3 rounded-full bg-[#FFF1DE] border border-[#EAD2B4] font-black text-sm active:scale-95 transition">Copy table link</button>
+            <a href={tableLink} className="flex-1 py-3 rounded-full bg-[#2E7D32] text-white font-black text-sm text-center active:scale-95 transition">Open table link</a>
           </div>
         </article>
         <article className="bg-[#6B2A12] text-white rounded-3xl p-6">
@@ -342,7 +408,7 @@ export default function DemoClient() {
             <span className="text-sm">people</span>
           </div>
           <p className="text-sm mb-4">{platterPeople<=8 ? "Family Deal 1 — feeds 6–8 · $134.99" : platterPeople<=12 ? "Family Deal 2 — feeds 10–12 · $174.99" : `${Math.ceil(platterPeople/12)} × Family Deal 2 — feeds ${Math.ceil(platterPeople/12)*10}–${Math.ceil(platterPeople/12)*12} · ${money(Math.ceil(platterPeople/12)*174.99)}`}</p>
-          <button onClick={()=>{ if(platterPeople<=8) add("family1"); else add("family2", Math.ceil(platterPeople/12)); setView("cart"); }} className="px-6 py-3 rounded-full bg-white text-[#6B2A12] font-black">Add platter to cart</button>
+          <button onClick={()=>{ if(platterPeople<=8) add("family1",1,true); else add("family2", Math.ceil(platterPeople/12), true); showToast(`👨‍👩‍👧‍👦 Platter for ${platterPeople} added — review your cart.`); setView("cart"); }} className="px-6 py-3 rounded-full bg-white text-[#6B2A12] font-black">Add platter to cart</button>
         </article>
         <article className="bg-white rounded-3xl p-6 border border-[#F2DFC8] shadow-sm">
           <h2 className="text-xl font-black mb-2">🍺 Weekend &amp; happy hour</h2>
@@ -351,17 +417,17 @@ export default function DemoClient() {
             <li>🔥 Weekend: pre-order pickup slots so you skip the line.</li>
             <li>🍺 Beer pairing suggested in cart &amp; chat — 21+, ID at pickup, no alcohol delivery.</li>
           </ul>
-          <button onClick={()=>send("Add beer")} className="px-6 py-3 rounded-full bg-[#2E7D32] text-white font-black">Add beer pairing (21+)</button>
+          <button type="button" onClick={()=>add("beer-lager")} className="px-6 py-3 rounded-full bg-[#2E7D32] text-white font-black active:scale-95 transition">Add beer pairing (21+) · $6.00</button>
         </article>
       </section>
 
-      <section id="assistant" className="bg-[#FFF1DE] border-y border-[#F2DFC8]">
+      <section id="assistant" className="bg-[#FFF1DE] border-y border-[#F2DFC8] scroll-mt-4">
         <div className="max-w-3xl mx-auto px-5 py-14">
           <div className="flex items-center justify-between flex-wrap gap-3 mb-2">
             <h2 className="text-3xl font-black">💬 Ask Smoky — AI assistant</h2>
             <div className="flex rounded-full bg-white border border-[#EAD2B4] p-1 text-sm font-bold">
               {(["en", "es"] as const).map((l) => (
-                <button key={l} onClick={() => setLang(l)} className={`px-4 py-1.5 rounded-full ${lang === l ? "bg-[#A64B1F] text-white" : "text-[#8A6248]"}`}>{l === "en" ? "English" : "Español"}</button>
+                <button key={l} onClick={() => { setLang(l); showToast(l === "es" ? "Español activado — pregúntale a Smoky." : "English on — ask Smoky anything."); }} className={`px-4 py-1.5 rounded-full ${lang === l ? "bg-[#A64B1F] text-white" : "text-[#8A6248]"}`}>{l === "en" ? "English" : "Español"}</button>
               ))}
             </div>
           </div>
@@ -447,8 +513,8 @@ export default function DemoClient() {
                 <h3 className="font-black mb-2">🚫 86'd / sold-out toggle</h3>
                 <p className="text-sm text-[#FFE3C2]/80 mb-3">Ran out on a busy Saturday? One tap and the item stops selling everywhere — site, chat, QR.</p>
                 <div className="flex flex-wrap gap-2">
-                  {MENU.slice(0,6).map((i)=>(
-                    <button key={i.id} onClick={()=>setSoldOut(v=>({...v,[i.id]:!v[i.id]}))} className={`px-3 py-1.5 rounded-full text-xs font-bold ${soldOut[i.id]?"bg-red-500 text-white":"bg-white/10"}`}>{i.name}{soldOut[i.id]?" · 86'd":""}</button>
+                  {MENU.map((i)=>(
+                    <button key={i.id} onClick={()=>{ const nowOut=!soldOut[i.id]; setSoldOut(v=>({...v,[i.id]:nowOut})); if(nowOut) setQty(i.id,0); showToast(nowOut?`🚫 ${i.name} 86ed — stopped selling on menu, chat & QR.`:`✅ ${i.name} back on sale.`); }} className={`px-3 py-1.5 rounded-full text-xs font-bold ${soldOut[i.id]?"bg-red-500 text-white":"bg-white/10"}`}>{i.name}{soldOut[i.id]?" · 86'd":""}</button>
                   ))}
                 </div>
                 <p className="text-sm text-[#FFE3C2]/80 mt-3">Live busy board: 🔴 ~25 min wait · 14 orders in kitchen · 3 catering today <span className="text-[#FFC98A]">(sample)</span></p>
@@ -514,7 +580,7 @@ export default function DemoClient() {
                       <div className="flex justify-between font-black text-xl border-t border-[#EAD2B4] pt-2"><span>Total</span><span>{money(total)}</span></div>
                     </div>
                     <button onClick={() => setView("checkout")} className="mt-6 w-full py-4 rounded-full bg-[#2E7D32] text-white font-black text-lg">Checkout → {money(total)}</button>
-                    <button onClick={() => setCart({})} className="mt-3 w-full text-sm underline text-[#8A6248]">Clear cart</button>
+                    <button onClick={() => { setCart({}); showToast("Cart cleared."); }} className="mt-3 w-full text-sm underline text-[#8A6248]">Clear cart</button>
                   </>
                 )}
               </>
@@ -552,6 +618,8 @@ export default function DemoClient() {
                         ))}
                       </div>
                       {form.pickup === "Scheduled" && (<>
+                        <label className="block mt-3"><span className="font-bold text-sm">Pickup date</span>
+                          <input type="date" min={bounds.min} max={bounds.max} value={slotDate} onChange={(e)=>setSlotDate(e.target.value)} className="mt-1 w-full px-4 py-3.5 rounded-2xl border border-[#EAD2B4] bg-white outline-none" /></label>
                         <p className="text-xs text-[#8A6248] mt-3 mb-2">Weekend pre-order slots — capacity shown, full slots close automatically (sample capacity):</p>
                         <div className="grid grid-cols-3 gap-2">
                           {["11:30 AM","12:00 PM","12:30 PM","1:00 PM","5:30 PM","6:00 PM","6:30 PM","7:00 PM","7:30 PM"].map((sl,idx)=>{
@@ -667,6 +735,14 @@ export default function DemoClient() {
         </div>
       )}
 
+      {toast && (
+        <button type="button" onClick={() => { if (count > 0 && view === "menu") { setView("cart"); setToast(""); } else setToast(""); }}
+          className="fixed left-4 right-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[28rem] z-[60] px-5 py-3.5 rounded-2xl bg-[#2A1408] text-[#FFE3C2] font-bold text-sm shadow-2xl text-left active:scale-[0.99] transition"
+          style={{ bottom: count > 0 && view === "menu" ? "5.5rem" : "1rem" }} role="status">
+          {toast}{count > 0 && view === "menu" ? "  →" : ""}
+        </button>
+      )}
+      {(count > 0 || order) && view === "menu" && <div aria-hidden className="h-24 bg-[#2A1408]" />}
       <footer className="bg-[#2A1408] text-[#FFE3C2]/70 border-t border-white/10">
         <div className="max-w-5xl mx-auto px-5 py-6 flex flex-wrap items-center justify-between gap-2 text-sm">
           <p>Best BBQ · 716 State St, Santa Barbara, CA 93101 · {PHONE}</p>

@@ -35,6 +35,7 @@ type Order = {
   tax: number;
   total: number;
   placedAt: string;
+  emailSent?: boolean;
 };
 
 const money = (n: number) => `$${n.toFixed(2)}`;
@@ -52,6 +53,14 @@ export default function DemoClient() {
   const [order, setOrder] = useState<Order | null>(null);
   const [form, setForm] = useState({ name: "", phone: "", pickup: "ASAP (15–20 min)", scheduled: "", notes: "", payment: "Pay at pickup" });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [toast, setToast] = useState("");
+  const [placing, setPlacing] = useState(false);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function showToast(text: string) {
+    setToast(text);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(""), 2600);
+  }
   const [hydrated, setHydrated] = useState(false);
 
   // Restore cart + last order after refresh
@@ -83,8 +92,12 @@ export default function DemoClient() {
   const count = MENU.reduce((s, i) => s + (cart[i.id] || 0), 0);
   const cartLines = MENU.filter((i) => cart[i.id]);
 
-  function add(id: string, n = 1) {
+  function add(id: string, n = 1, quiet = false) {
     setCart((c) => ({ ...c, [id]: Math.max(0, (c[id] || 0) + n) }));
+    if (!quiet && n > 0) {
+      const item = MENU.find((i) => i.id === id);
+      if (item) showToast(`✅ Added ${item.name} — tap View cart to checkout`);
+    }
   }
   function setQty(id: string, qty: number) {
     setCart((c) => {
@@ -94,29 +107,49 @@ export default function DemoClient() {
     });
   }
 
-  function placeOrder() {
+  async function placeOrder() {
     const e: Record<string, string> = {};
     if (!form.name.trim()) e.name = "Please enter your name.";
     if (form.phone.replace(/\D/g, "").length < 7) e.phone = "Please enter a valid phone number.";
-    if (form.pickup === "Scheduled" && !form.scheduled) e.scheduled = "Pick a pickup time.";
+    if (form.pickup === "Scheduled") {
+      if (!form.scheduled) e.scheduled = "Pick a pickup time.";
+      else {
+        const [h, m] = form.scheduled.split(":").map(Number);
+        if (h < 10 || h > 20 || (h === 20 && m > 0)) e.scheduled = "Pickup must be between 10:00 AM and 8:00 PM.";
+      }
+    }
     if (cartLines.length === 0) e.cart = "Your cart is empty.";
     setErrors(e);
-    if (Object.keys(e).length) return;
+    if (Object.keys(e).length) { showToast("⚠️ Please fix the highlighted fields"); return; }
     const placed: Order = {
       number: "TM-" + Math.random().toString(36).slice(2, 6).toUpperCase(),
       name: form.name.trim(),
       phone: form.phone.trim(),
-      pickup: form.pickup === "Scheduled" ? `Scheduled: ${form.scheduled}` : form.pickup,
+      pickup: form.pickup === "Scheduled" ? `Scheduled today: ${form.scheduled}` : form.pickup,
       notes: form.notes.trim(),
       payment: form.payment,
       lines: cartLines.map((i) => ({ name: i.name, qty: cart[i.id], price: i.price })),
       subtotal, tax, total,
       placedAt: new Date().toLocaleString(),
     };
+    setPlacing(true);
+    try {
+      const res = await fetch("/api/demo/taqueria-mena/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(placed),
+      });
+      const data = await res.json().catch(() => ({}));
+      placed.emailSent = Boolean(data?.emailSent);
+    } catch {
+      placed.emailSent = false;
+    }
+    setPlacing(false);
     setOrder(placed);
     try { localStorage.setItem(ORDER_KEY, JSON.stringify(placed)); } catch { /* ignore */ }
     setCart({});
     setView("confirmation");
+    showToast(`✅ Order ${placed.number} placed`);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -148,7 +181,8 @@ export default function DemoClient() {
     if (/(add|order|want|quiero|agrega|dame|pon)/.test(q)) {
       const found = MENU.filter((i) => i.keywords.some((k) => q.includes(k)));
       if (found.length) {
-        found.forEach((i) => add(i.id));
+        found.forEach((i) => add(i.id, 1, true));
+        showToast(`✅ Added to cart — tap View cart to checkout`);
         const names = found.map((i) => i.name).join(", ");
         return t(
           `Added ${names} to your cart ✅ Tap the cart button at the bottom to checkout for pickup. Anything else?`,
@@ -209,7 +243,7 @@ export default function DemoClient() {
     setTimeout(() => chatRef.current?.scrollTo({ top: 99999, behavior: "smooth" }), 60);
   }
 
-  const chips = ["Are you open?", "Add quesabirria", "Menu & prices", "Catering for 30 people", "¿Dónde están?"];
+  const chips = lang === "es" ? ["¿Están abiertos?", "Quiero quesabirria", "Menú y precios", "Catering para 30 personas", "¿Dónde están?"] : ["Are you open?", "Add quesabirria", "Menu & prices", "Catering for 30 people", "¿Dónde están?"];
 
   return (
     <div className="bg-[#FFF7EA] text-[#2B1608] min-h-screen">
@@ -287,7 +321,7 @@ export default function DemoClient() {
               <button onClick={() => setView("checkout")} className="mt-4 w-full sm:w-auto px-8 py-3.5 rounded-full bg-[#E07B2A] text-white font-black text-base active:scale-95 transition">
                 Checkout → {money(total)}
               </button>
-              <button onClick={() => setCart({})} className="ml-3 text-sm underline text-[#FFE9C9]/70">Clear cart</button>
+              <button onClick={() => { setCart({}); showToast("🗑️ Cart cleared"); }} className="ml-3 text-sm underline text-[#FFE9C9]/70">Clear cart</button>
             </>
           )}
         </div>
@@ -300,7 +334,7 @@ export default function DemoClient() {
             <h2 className="text-3xl font-black">💬 Ask Mena — AI assistant</h2>
             <div className="flex rounded-full bg-white border border-[#E8D2AE] p-1 text-sm font-bold">
               {(["en", "es"] as const).map((l) => (
-                <button key={l} onClick={() => setLang(l)} className={`px-4 py-1.5 rounded-full ${lang === l ? "bg-[#B33A1F] text-white" : "text-[#7A5A43]"}`}>
+                <button key={l} onClick={() => { setLang(l); showToast(l === "es" ? "🇪🇸 Español activado — pregúntame lo que quieras" : "🇺🇸 English on — ask me anything"); setMsgs((m) => [...m, { from: "bot", text: l === "es" ? "¡Perfecto! Ahora te respondo en español 🇪🇸 Pregúntame por el menú, horario o catering — o di “quiero quesabirria”." : "Perfect! I'll reply in English now 🇺🇸 Ask me about the menu, hours or catering — or say “add quesabirria”." }]); setTimeout(() => chatRef.current?.scrollTo({ top: 99999, behavior: "smooth" }), 60); }} className={`px-4 py-1.5 rounded-full ${lang === l ? "bg-[#B33A1F] text-white" : "text-[#7A5A43]"}`}>
                   {l === "en" ? "English" : "Español"}
                 </button>
               ))}
@@ -416,7 +450,7 @@ export default function DemoClient() {
         <div className="max-w-5xl mx-auto px-5 py-8">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <h2 className="text-base font-bold text-[#FFE9C9]/80">For the owner</h2>
-            <button onClick={() => setOwner(!owner)} className="text-sm underline text-[#FFE9C9]/70">
+            <button onClick={() => { setOwner(!owner); showToast(owner ? "Owner view hidden" : "👋 Owner view — sample tools for the owner"); }} className="text-sm underline text-[#FFE9C9]/70">
               {owner ? "Hide" : "Owner view"}
             </button>
           </div>
@@ -505,7 +539,7 @@ export default function DemoClient() {
                     <button onClick={() => setView("checkout")} className="mt-6 w-full py-4 rounded-full bg-[#2E7D32] text-white font-black text-lg active:scale-[0.98] transition">
                       Checkout → {money(total)}
                     </button>
-                    <button onClick={() => setCart({})} className="mt-3 w-full text-sm underline text-[#7A5A43]">Clear cart</button>
+                    <button onClick={() => { setCart({}); showToast("🗑️ Cart cleared"); }} className="mt-3 w-full text-sm underline text-[#7A5A43]">Clear cart</button>
                   </>
                 )}
               </>
@@ -569,9 +603,10 @@ export default function DemoClient() {
                       <p className="text-xs text-[#7A5A43] mt-2">No card needed online — pay when you pick up at 409 State St.</p>
                     </fieldset>
                     {errors.cart && <p className="text-sm text-red-700 font-semibold">{errors.cart}</p>}
-                    <button type="submit" className="w-full py-4 rounded-full bg-[#B33A1F] text-white font-black text-lg active:scale-[0.98] transition">
-                      Place pickup order · {money(total)}
+                    <button type="submit" disabled={placing} className="w-full py-4 rounded-full bg-[#B33A1F] text-white font-black text-lg active:scale-[0.98] transition disabled:opacity-60">
+                      {placing ? "Placing order…" : `Place pickup order · ${money(total)}`}
                     </button>
+                    <p className="text-xs text-center text-[#7A5A43]">Demo routing: this order emails the demo inbox (builder), not the restaurant, until the owner accepts.</p>
                   </form>
                 )}
               </>
@@ -595,9 +630,14 @@ export default function DemoClient() {
                     {order.notes && <p><b>Notes:</b> {order.notes}</p>}
                   </div>
                 </div>
-                <p className="text-sm text-[#7A5A43] mt-4">Send it to the restaurant so they start cooking:</p>
-                <a href={smsHref(order)} className="mt-3 block w-full py-4 rounded-full bg-[#2E7D32] text-white font-black text-lg">📲 Text order to {PHONE}</a>
-                <a href={TEL} className="mt-3 block w-full py-4 rounded-full bg-[#B33A1F] text-white font-black text-lg">📞 Call restaurant to confirm</a>
+                <div className="mt-4 rounded-2xl bg-[#FFF1D6] border border-[#E8D2AE] p-4 text-sm text-left">
+                  {order.emailSent
+                    ? <p>✅ <b>Order email sent to the demo inbox</b> (builder only — routed to the demo inbox, not the restaurant, until the owner accepts). Safe to test.</p>
+                    : <p>⚠️ <b>Order saved on this device; email not sent</b> (demo inbox email unavailable right now). Nothing went to the real restaurant.</p>}
+                </div>
+                <p className="text-sm text-[#7A5A43] mt-5">After the owner accepts, these reach the <b>real restaurant</b> — don&apos;t tap them for a test order:</p>
+                <a href={smsHref(order)} className="mt-3 block w-full py-4 rounded-full bg-white border-2 border-[#2E7D32] text-[#2E7D32] font-black text-lg">📲 Text order to real restaurant {PHONE}</a>
+                <a href={TEL} className="mt-3 block w-full py-4 rounded-full bg-white border-2 border-[#B33A1F] text-[#B33A1F] font-black text-lg">📞 Call real restaurant to confirm</a>
                 <button onClick={() => setView("menu")} className="mt-4 px-7 py-3 rounded-full bg-white border border-[#E8D2AE] font-bold">Back to menu</button>
               </div>
             )}
@@ -611,6 +651,12 @@ export default function DemoClient() {
         </div>
       )}
 
+      {toast && (
+        <div data-testid="toast" role="status" className="fixed bottom-24 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 z-[60] px-5 py-3.5 rounded-2xl bg-[#2B1608] text-[#FFE9C9] font-bold text-sm shadow-2xl text-center">
+          {toast}
+        </div>
+      )}
+      <div className="h-24 bg-[#2B1608]" aria-hidden="true" />
       <footer className="bg-[#2B1608] text-[#FFE9C9]/70 border-t border-white/10">
         <div className="max-w-5xl mx-auto px-5 py-6 flex flex-wrap items-center justify-between gap-2 text-sm">
           <p>Taqueria Mena · 409 State St, Santa Barbara, CA 93101 · {PHONE}</p>
